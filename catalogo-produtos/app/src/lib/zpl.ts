@@ -94,6 +94,8 @@ export interface ItemEtiqueta {
   nome: string;
   barcode: string;
   copias: number;
+  /** Preço digitado à mão (o catálogo não guarda preço); só a etiqueta de roupa usa. */
+  preco?: string;
 }
 
 /**
@@ -234,8 +236,36 @@ export const LINHA_NOME_MM = 3;
 export const LEGENDA_MM = 3;
 export const FURO_PADRAO_MM = 8;
 
-export interface SecaoRoupa {
-  /** O corpo (primeira seção, com o furo) leva nome; as tiras só o código. */
+/** O que cada pedaço da etiqueta de roupa leva, de cima para baixo. */
+export interface ConteudoSecao {
+  nome: boolean;
+  codigo: boolean;
+  preco: boolean;
+}
+const CONTEUDO_ROUPA: ConteudoSecao[] = [
+  { nome: true, codigo: true, preco: false }, // corpo (com o furo): nome e código
+  { nome: false, codigo: true, preco: false }, // 1ª tira: só o código
+  { nome: true, codigo: false, preco: false }, // 2ª tira: só o nome
+  { nome: false, codigo: false, preco: true }, // última tira: o preço
+];
+export const conteudoSecao = (i: number): ConteudoSecao =>
+  CONTEUDO_ROUPA[i] ?? { nome: false, codigo: true, preco: false };
+
+/** "12,9", "12.90", "R$ 1.299,90" → "R$ 12,90"; texto que não é valor → null. */
+export function formatarPreco(txt: string | undefined): string | null {
+  if (!txt) return null;
+  let t = txt.replace(/R\$/gi, '').replace(/\s/g, '');
+  if (!/^[\d.,]+$/.test(t)) return null;
+  if (t.includes(',')) t = t.replace(/\./g, '').replace(',', '.');
+  else if (/^\d{1,3}(\.\d{3})+$/.test(t)) t = t.replace(/\./g, '');
+  const n = Number(t);
+  if (!Number.isFinite(n) || n <= 0 || n >= 100000) return null;
+  const [int, dec] = n.toFixed(2).split('.');
+  return `R$ ${int!.replace(/\B(?=(\d{3})+(?!\d))/g, '.')},${dec}`;
+}
+
+export interface SecaoRoupa extends ConteudoSecao {
+  /** O corpo (primeira seção) tem o furo. */
   corpo: boolean;
   /** Começo e fim da seção, em pontos, contados do topo da etiqueta. */
   y0: number;
@@ -244,34 +274,56 @@ export interface SecaoRoupa {
   linhasNome: number;
   yCodigo: number;
   alturaBarras: number;
+  yPreco: number;
+  alturaPreco: number;
 }
 
 /**
- * Onde fica cada coisa na etiqueta de roupa: no corpo, o nome começa abaixo
- * do furo e o código ocupa o que sobra; nas tiras, o código ocupa a tira
- * toda, com uma folga junto de cada picote. As barras e a legenda numérica
- * terminam antes do picote de baixo — é isso que o teste confere.
+ * Onde fica cada coisa na etiqueta de roupa. No corpo, o nome começa abaixo
+ * do furo e o código ocupa o que sobra; nas tiras, o conteúdo (código, nome ou
+ * preço — ver CONTEUDO_ROUPA) ocupa a tira toda, com uma folga junto de cada
+ * picote. Barras e legenda numérica terminam antes do picote de baixo — é isso
+ * que o teste confere.
  */
 export function layoutRoupa(f: FormatoEtiqueta, dpi = DPI_PADRAO): SecaoRoupa[] {
   const cortes = cortesMm(f).map((mm) => mmParaPontos(mm, dpi));
   const folga = mmParaPontos(1.2, dpi);
   const legenda = mmParaPontos(LEGENDA_MM, dpi);
   const linha = mmParaPontos(LINHA_NOME_MM, dpi);
+  const passo = linha + 2;
   const secoes: SecaoRoupa[] = [];
   for (let i = 0; i < cortes.length - 1; i++) {
     const y0 = cortes[i]!;
     const y1 = cortes[i + 1]!;
+    const h = y1 - y0;
     const corpo = i === 0;
-    const linhasNome = corpo ? 3 : 0;
-    const yNome = corpo ? y0 + mmParaPontos(f.furoMm ?? FURO_PADRAO_MM, dpi) : 0;
-    const yCodigo = corpo ? yNome + linhasNome * (linha + 2) + mmParaPontos(1, dpi) : y0 + folga;
-    const alturaBarras = Math.max(16, y1 - folga - legenda - yCodigo);
-    secoes.push({ corpo, y0, y1, yNome, linhasNome, yCodigo, alturaBarras });
+    const c = conteudoSecao(i);
+    let linhasNome = 0;
+    let yNome = 0;
+    if (c.nome) {
+      if (corpo) {
+        linhasNome = 3;
+        yNome = y0 + mmParaPontos(f.furoMm ?? FURO_PADRAO_MM, dpi);
+      } else {
+        // tira: 2 linhas se couberem, centradas na altura da tira
+        linhasNome = h - 2 * folga >= 2 * passo ? 2 : 1;
+        yNome = y0 + Math.max(folga, Math.round((h - linhasNome * passo) / 2));
+      }
+    }
+    let yCodigo = 0;
+    let alturaBarras = 0;
+    if (c.codigo) {
+      yCodigo = corpo ? yNome + linhasNome * passo + mmParaPontos(1, dpi) : y0 + folga;
+      alturaBarras = Math.max(16, y1 - folga - legenda - yCodigo);
+    }
+    const alturaPreco = c.preco ? Math.min(h - 2 * folga, mmParaPontos(8, dpi)) : 0;
+    const yPreco = c.preco ? y0 + Math.round((h - alturaPreco) / 2) : 0;
+    secoes.push({ ...c, corpo, y0, y1, yNome, linhasNome, yCodigo, alturaBarras, yPreco, alturaPreco });
   }
   return secoes;
 }
 
-/** Etiqueta de roupa: nome (até 3 linhas) e código no corpo; só o código em cada tira. */
+/** Etiqueta de roupa: corpo (nome + código), tira só com código, tira só com nome e tira com o preço. */
 function blocoRoupa(item: ItemEtiqueta, o: OpcoesZpl, dpi: number, xPt: number): string[] {
   const f = o.formato;
   const larguraPt = mmParaPontos(f.larguraMm, dpi);
@@ -283,21 +335,34 @@ function blocoRoupa(item: ItemEtiqueta, o: OpcoesZpl, dpi: number, xPt: number):
   // fonte 0 um pouco estreitada; a conta usa a letra maiúscula mais larga
   // (nome do Tiny costuma vir todo em maiúsculas) para nunca passar da linha
   const larguraLetra = Math.round(linha * 0.85);
-  const nome = quebrarLinhas(limpaTexto(item.nome), Math.floor((larguraPt - 2 * folgaX) / (larguraLetra * 0.8)), 3);
+  const charsLinha = Math.floor((larguraPt - 2 * folgaX) / (larguraLetra * 0.8));
+  const nomeLimpo = limpaTexto(item.nome);
+  const preco = formatarPreco(item.preco);
+  const util = larguraPt - 2 * folgaX;
 
   const linhas: string[] = [];
   for (const s of layoutRoupa(f, dpi)) {
-    if (s.corpo && nome.length) {
+    if (s.nome) {
+      const nome = quebrarLinhas(nomeLimpo, charsLinha, s.linhasNome);
+      if (nome.length) {
+        linhas.push(
+          `^FO${xPt + folgaX},${s.yNome}^A0N,${linha},${larguraLetra}^FB${util},${s.linhasNome},2,C^FD${nome.join('\\&')}^FS`,
+        );
+      }
+    }
+    if (s.codigo) {
       linhas.push(
-        `^FO${xPt + folgaX},${s.yNome}^A0N,${linha},${larguraLetra}^FB${larguraPt - 2 * folgaX},${s.linhasNome},2,C^FD${nome.join('\\&')}^FS`,
+        `^FO${xCodigo},${s.yCodigo}^BY${modulo}`,
+        ...(simb === 'code128'
+          ? [`^BCN,${s.alturaBarras},Y,N,N`, `^FD${code128Zpl(item.barcode)}^FS`]
+          : [`^BEN,${s.alturaBarras},Y,N`, `^FD${item.barcode.slice(0, 12)}^FS`]),
       );
     }
-    linhas.push(
-      `^FO${xCodigo},${s.yCodigo}^BY${modulo}`,
-      ...(simb === 'code128'
-        ? [`^BCN,${s.alturaBarras},Y,N,N`, `^FD${code128Zpl(item.barcode)}^FS`]
-        : [`^BEN,${s.alturaBarras},Y,N`, `^FD${item.barcode.slice(0, 12)}^FS`]),
-    );
+    if (s.preco && preco) {
+      // dígitos têm ~0,8 da largura da letra maiúscula mais larga; nunca passa da etiqueta
+      const larguraP = Math.min(Math.round(s.alturaPreco * 0.85), Math.floor(util / (preco.length * 0.8)));
+      linhas.push(`^FO${xPt + folgaX},${s.yPreco}^A0N,${s.alturaPreco},${larguraP}^FB${util},1,0,C^FD${preco}^FS`);
+    }
   }
   return linhas;
 }
@@ -431,7 +496,7 @@ export function gerarZplTeste(o: OpcoesZpl): string {
   const meio = Math.floor(f.colunas / 2) * passoPt;
   if (roupa) {
     // o desenho de verdade, com um código de exemplo, na última coluna
-    linhas.push(...blocoRoupa({ nome: 'TESTE DE ETIQUETA DE ROUPA', barcode: '7896006207740', copias: 1 }, o, dpi, (f.colunas - 1) * passoPt));
+    linhas.push(...blocoRoupa({ nome: 'TESTE DE ETIQUETA DE ROUPA', barcode: '7896006207740', copias: 1, preco: '19,90' }, o, dpi, (f.colunas - 1) * passoPt));
   } else {
     // um EAN-13 real no meio, para conferir a leitura
     const modulo = moduloParaLargura(f.larguraMm, dpi);

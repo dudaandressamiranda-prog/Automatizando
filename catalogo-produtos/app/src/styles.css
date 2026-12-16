@@ -1646,3 +1646,7 @@ button.danger { background: none; border-color: #fecaca; color: var(--danger); m
 .etq-roupa-campos { display: flex; flex-wrap: wrap; gap: 0.6rem; }
 .etq-roupa-campos label { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.82rem; color: var(--muted); }
 .etq-roupa-campos input { width: 6.5rem; }
+
+.etq-preco { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; font-size: 0.8rem; color: var(--muted); }
+.etq-preco input { width: 7rem; }
+@media print { .etq-papel-preco { font-size: 6mm; font-weight: 800; text-align: center; } }

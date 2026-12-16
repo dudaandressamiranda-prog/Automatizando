@@ -12,7 +12,7 @@
  */
 import type { FormatoEtiqueta, ItemEtiqueta } from './zpl.ts';
 import {
-  cortesMm, expandir, larguraFitaMm, layoutRoupa, medidaCodigo, mmParaPontos, moduloParaLargura, quebrarLinhas,
+  cortesMm, expandir, formatarPreco, larguraFitaMm, layoutRoupa, medidaCodigo, mmParaPontos, moduloParaLargura, quebrarLinhas,
 } from './zpl.ts';
 
 export interface OpcoesEpl {
@@ -60,18 +60,30 @@ function blocoRoupa(item: ItemEtiqueta, o: OpcoesEpl, dpi: number, xPt: number):
   const xCodigo = xPt + Math.max(0, Math.round((larguraPt - modulosCodigo * estreita) / 2));
   const passoLetra = 14;
   const alturaLinha = 22;
-  const nome = quebrarLinhas(limpaTexto(item.nome), Math.floor((larguraPt - 2 * folgaX) / passoLetra), 3);
+  const nomeLimpo = limpaTexto(item.nome);
+  const charsLinha = Math.floor((larguraPt - 2 * folgaX) / passoLetra);
+  const preco = formatarPreco(item.preco);
   const [tipo, dados] = simb === 'code128' ? ['1', item.barcode] : ['E30', item.barcode.slice(0, 12)];
 
   const linhas: string[] = [];
   for (const s of layoutRoupa(f, dpi)) {
-    if (s.corpo) {
-      nome.forEach((l, k) => {
+    if (s.nome) {
+      quebrarLinhas(nomeLimpo, charsLinha, s.linhasNome).forEach((l, k) => {
         const x = xPt + Math.max(folgaX, Math.round((larguraPt - l.length * passoLetra) / 2));
         linhas.push(`A${x},${s.yNome + k * alturaLinha},0,3,1,1,N,"${l}"`);
       });
     }
-    linhas.push(`B${xCodigo},${s.yCodigo},0,${tipo},${estreita},${estreita * 2},${s.alturaBarras},B,"${dados}"`);
+    if (s.codigo) {
+      linhas.push(`B${xCodigo},${s.yCodigo},0,${tipo},${estreita},${estreita * 2},${s.alturaBarras},B,"${dados}"`);
+    }
+    if (s.preco && preco) {
+      // fonte 4 (passo 16 × altura 24), dobrada quando cabe na largura
+      const mult = preco.length * 32 <= larguraPt - 2 * folgaX && s.alturaPreco >= 48 ? 2 : 1;
+      const larguraTexto = preco.length * 16 * mult;
+      const x = xPt + Math.max(folgaX, Math.round((larguraPt - larguraTexto) / 2));
+      const y = s.y0 + Math.round(((s.y1 - s.y0) - 24 * mult) / 2);
+      linhas.push(`A${x},${y},0,4,${mult},${mult},N,"${preco}"`);
+    }
   }
   return linhas;
 }
@@ -186,7 +198,7 @@ export function gerarEplTeste(o: OpcoesEpl): string {
   }
   if (f.picotes) {
     // o desenho de verdade, com um código de exemplo, na última coluna
-    linhas.push(...blocoRoupa({ nome: 'TESTE DE ETIQUETA DE ROUPA', barcode: '7896006207740', copias: 1 }, o, dpi, (f.colunas - 1) * passoPt));
+    linhas.push(...blocoRoupa({ nome: 'TESTE DE ETIQUETA DE ROUPA', barcode: '7896006207740', copias: 1, preco: '19,90' }, o, dpi, (f.colunas - 1) * passoPt));
   } else {
     const meio = Math.floor(f.colunas / 2) * passoPt;
     const larguraCodigo = 95 * estreita;

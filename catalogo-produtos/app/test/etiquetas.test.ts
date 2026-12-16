@@ -4,12 +4,12 @@ import assert from 'node:assert/strict';
 import { linguagemPeloNome } from '../src/lib/browserprint.ts';
 import { gerarEpl, gerarEplTeste } from '../src/lib/epl.ts';
 import {
-  FORMATOS, cortesMm, gerarZpl, gerarZplTeste, larguraFitaMm, layoutRoupa, mmParaPontos, quebrarLinhas,
+  FORMATOS, conteudoSecao, cortesMm, formatarPreco, gerarZpl, gerarZplTeste, larguraFitaMm, layoutRoupa, mmParaPontos, quebrarLinhas,
 } from '../src/lib/zpl.ts';
 
 const roupa = FORMATOS.find((f) => f.id === '43x75x2-roupa')!;
 const itens = [
-  { nome: 'Camiseta Pet Listrada Azul e Branca Tamanho G', barcode: '7891234567895', copias: 1 },
+  { nome: 'Camiseta Pet Listrada Azul e Branca Tamanho G', barcode: '7891234567895', copias: 1, preco: '49,9' },
   { nome: 'Bandana', barcode: '7890001112220', copias: 1 }, // dígito errado: sai em Code 128
 ];
 
@@ -32,27 +32,59 @@ test('roupa: corpo grande no alto e 3 tiras, cortes nos picotes', () => {
   assert.equal(layoutRoupa(roupa).length, 4);
 });
 
-test('ZPL de roupa: nome só no corpo, nada cruza picote, nada na zona do furo', () => {
+test('roupa: corpo com nome+código, tiras só código, só nome e preço', () => {
+  assert.deepEqual(layoutRoupa(roupa).map((x) => [x.nome, x.codigo, x.preco]), [
+    [true, true, false], [false, true, false], [true, false, false], [false, false, true],
+  ]);
+  assert.deepEqual(conteudoSecao(1), { nome: false, codigo: true, preco: false });
+});
+
+test('preço digitado vira "R$ 0,00"; texto que não é valor é recusado', () => {
+  assert.equal(formatarPreco('49,9'), 'R$ 49,90');
+  assert.equal(formatarPreco('R$ 49.90'), 'R$ 49,90');
+  assert.equal(formatarPreco('1.299,90'), 'R$ 1.299,90');
+  assert.equal(formatarPreco('1.299'), 'R$ 1.299,00');
+  assert.equal(formatarPreco('abc'), null);
+  assert.equal(formatarPreco('0'), null);
+  assert.equal(formatarPreco(''), null);
+  assert.equal(formatarPreco(undefined), null);
+});
+
+test('ZPL de roupa: nada cruza picote nem a zona do furo; nome e preço nas tiras certas', () => {
   const zpl = gerarZpl(itens, { formato: roupa, ribbon: true });
   assert.match(zpl, /\^MTT/); // com ribbon
   const secoes = layoutRoupa(roupa);
-  // 2 etiquetas: 1 nome e 4 códigos em cada uma
-  assert.equal((zpl.match(/\^FB/g) ?? []).length, 2);
-  assert.equal((zpl.match(/\^BEN/g) ?? []).length + (zpl.match(/\^BCN/g) ?? []).length, 8);
+  // por etiqueta: 2 nomes (corpo e tira), 2 códigos (corpo e tira) e 1 preço
+  assert.equal((zpl.match(/\^FB/g) ?? []).length, 3 + 2); // 1ª etiqueta: 2 nomes + preço; 2ª (sem preço): 2 nomes
+  assert.equal((zpl.match(/\^BEN/g) ?? []).length + (zpl.match(/\^BCN/g) ?? []).length, 4);
   assert.match(zpl, /\^FDCamiseta Pet\\&Listrada[^^]+\^FS/); // quebra o nome em linhas
-  // o nome começa abaixo do furo
+  assert.match(zpl, /\^FDR\$ 49,90\^FS/);
+  // o nome do corpo começa abaixo do furo (centro a 4,5 mm, ⌀3)
   const yNome = Number(/\^FO\d+,(\d+)\^A0N/.exec(zpl)![1]);
-  assert.ok(yNome >= mmParaPontos(6), `nome em y=${yNome} bate no furo`); // furo: centro a 4,5 mm, ⌀3
-  // cada código fica inteiro dentro da sua seção, com a legenda antes do picote
+  assert.ok(yNome >= mmParaPontos(6), `nome em y=${yNome} bate no furo`);
   const folga = mmParaPontos(1.2);
   const legenda = mmParaPontos(3);
   for (const s of secoes) {
-    assert.ok(s.yCodigo >= s.y0 + folga - 1);
-    assert.ok(s.yCodigo + s.alturaBarras + legenda <= s.y1 - folga + 1, 'código passa do picote');
+    if (s.codigo) {
+      assert.ok(s.yCodigo >= s.y0 + folga - 1);
+      assert.ok(s.yCodigo + s.alturaBarras + legenda <= s.y1 - folga + 1, 'código passa do picote');
+    }
+    if (s.nome && !s.corpo) {
+      assert.ok(s.yNome >= s.y0 + folga - 1);
+      assert.ok(s.yNome + s.linhasNome * mmParaPontos(3) <= s.y1 - folga + 1, 'nome passa do picote');
+    }
+    if (s.preco) {
+      assert.ok(s.yPreco >= s.y0 + folga - 1 && s.yPreco + s.alturaPreco <= s.y1 - folga + 1, 'preço passa do picote');
+    }
   }
-  // o nome (3 linhas) termina antes do código do corpo
   const corpo = secoes[0]!;
   assert.ok(corpo.yNome + corpo.linhasNome * mmParaPontos(3) <= corpo.yCodigo);
+});
+
+test('sem preço digitado, a última tira sai em branco', () => {
+  const zpl = gerarZpl([{ ...itens[0]!, preco: undefined }], { formato: roupa });
+  assert.equal((zpl.match(/\^FB/g) ?? []).length, 2);
+  assert.doesNotMatch(zpl, /R\$/);
 });
 
 test('ZPL: ajuste vertical vira ^LT', () => {
@@ -69,9 +101,10 @@ test('ZPL: picotes e furo editados na tela mudam o desenho', () => {
 
 test('EPL de roupa: mesmo desenho', () => {
   const epl = gerarEpl(itens, { formato: roupa });
-  assert.equal((epl.match(/^B\d+,\d+,0,E30,/gm) ?? []).length, 4); // 1 EAN × 4 seções
-  assert.equal((epl.match(/^B\d+,\d+,0,1,/gm) ?? []).length, 4); // Code 128 × 4 seções
+  assert.equal((epl.match(/^B\d+,\d+,0,E30,/gm) ?? []).length, 2); // 1 EAN × (corpo + tira)
+  assert.equal((epl.match(/^B\d+,\d+,0,1,/gm) ?? []).length, 2); // Code 128 × (corpo + tira)
   assert.match(epl, /^A\d+,\d+,0,3,1,1,N,"Bandana"$/m);
+  assert.match(epl, /^A\d+,\d+,0,4,\d,\d,N,"R\$ 49,90"$/m);
 });
 
 test('etiquetas pequenas continuam como antes', () => {

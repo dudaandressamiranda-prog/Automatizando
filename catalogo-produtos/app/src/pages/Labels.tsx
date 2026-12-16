@@ -8,7 +8,9 @@ import { useCatalog } from '../lib/catalog';
 import { lerEtiquetaAvulsa } from '../lib/etiquetaAvulsa';
 import { criarBusca } from '../lib/busca';
 import {
+  conteudoSecao,
   cortesMm,
+  formatarPreco,
   FILA_ETIQUETAS,
   FORMATOS,
   type FormatoEtiqueta,
@@ -291,6 +293,9 @@ export function Labels() {
       [barcode]: { nome, barcode, copias: (f[barcode]?.copias ?? 0) + 1 },
     }));
     setQ('');
+  }
+  function setPreco(barcode: string, preco: string) {
+    setFila((f) => (f[barcode] ? { ...f, [barcode]: { ...f[barcode]!, preco } } : f));
   }
   function setCopias(barcode: string, n: number) {
     setFila((f) => {
@@ -594,7 +599,7 @@ export function Labels() {
               </label>
             )}
             {formato.picotes ? (
-              <span className="tiny muted etq-check">Etiqueta de roupa: nome e código no corpo, só o código em cada tira.</span>
+              <span className="tiny muted etq-check">Etiqueta de roupa: corpo com nome e código; tiras: só o código, só o nome e o preço.</span>
             ) : (
               <label className="etq-check">
                 <input
@@ -687,6 +692,21 @@ export function Labels() {
                     <CopiarCodigo codigo={i.barcode} />
                     {simbologia(i.barcode) === 'code128' && ' · Code 128'}
                   </span>
+                  {formato.picotes && (
+                    <label className="etq-preco">
+                      Preço (R$)
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        placeholder="ex.: 29,90"
+                        value={i.preco ?? ''}
+                        onChange={(e) => setPreco(i.barcode, e.target.value)}
+                        aria-invalid={!!i.preco && formatarPreco(i.preco) === null}
+                      />
+                      {!i.preco && <span className="tiny muted">sem preço, a última tira sai em branco</span>}
+                      {!!i.preco && formatarPreco(i.preco) === null && <span className="tiny" style={{ color: 'var(--danger, #b3261e)' }}>valor inválido</span>}
+                    </label>
+                  )}
                 </div>
                 <div className="etq-copias">
                   <button onClick={() => setCopias(i.barcode, i.copias - 1)} aria-label="Menos uma">−</button>
@@ -836,6 +856,8 @@ export function Labels() {
                       cortesMm(formato).slice(0, -1).map((topo, k, todos) => {
                         const altura = cortesMm(formato)[k + 1]! - topo;
                         const corpo = k === 0;
+                        const c = conteudoSecao(k);
+                        const preco = formatarPreco(i.preco);
                         return (
                           <div
                             key={k}
@@ -847,11 +869,14 @@ export function Labels() {
                             } as CSSProperties}
                             data-secao={`${k + 1}/${todos.length}`}
                           >
-                            {corpo && <span className="etq-papel-nome">{i.nome}</span>}
-                            <div
-                              className="etq-papel-cod"
-                              dangerouslySetInnerHTML={{ __html: codigoSvg(i.barcode, { modulo: 2, altura: 40 }) }}
-                            />
+                            {c.nome && <span className="etq-papel-nome">{i.nome}</span>}
+                            {c.codigo && (
+                              <div
+                                className="etq-papel-cod"
+                                dangerouslySetInnerHTML={{ __html: codigoSvg(i.barcode, { modulo: 2, altura: 40 }) }}
+                              />
+                            )}
+                            {c.preco && preco && <span className="etq-papel-preco">{preco}</span>}
                           </div>
                         );
                       })
