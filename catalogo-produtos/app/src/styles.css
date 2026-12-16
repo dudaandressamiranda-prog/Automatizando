@@ -1045,7 +1045,9 @@ button.danger { background: none; border-color: #fecaca; color: var(--danger); m
     box-sizing: border-box; width: 100%; display: flex; flex-direction: column;
     align-items: center; justify-content: center; gap: 0.5mm; padding: 1.5mm 1mm; overflow: hidden;
   }
-  .etq-parte .etq-papel-cod svg { max-height: 13mm; }
+  .etq-parte .etq-papel-cod svg { max-height: var(--maxh, 13mm); }
+  .etq-parte-corpo { justify-content: flex-start; }
+  .etq-parte-corpo .etq-papel-nome { max-height: 9.5mm; font-size: 2.6mm; }
 }
 
 /* etiquetas na linha da nota */
@@ -1635,3 +1637,12 @@ button.danger { background: none; border-color: #fecaca; color: var(--danger); m
 .etq-avulso-linha .etq-avulso-codigo { flex: 1 1 12rem; }
 .etq-avulso-linha input[type='number'] { width: 100%; }
 .etq-res-status { margin-left: 0.4rem; font-size: 0.68rem; vertical-align: middle; }
+
+/* medidas da etiqueta de roupa */
+.etq-roupa-medidas {
+  display: grid; gap: 0.5rem; margin: 0 0 1rem; padding: 0.8rem;
+  background: var(--card); border: 1px solid var(--border); border-radius: 0.7rem;
+}
+.etq-roupa-campos { display: flex; flex-wrap: wrap; gap: 0.6rem; }
+.etq-roupa-campos label { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.82rem; color: var(--muted); }
+.etq-roupa-campos input { width: 6.5rem; }

@@ -11,7 +11,9 @@
  * não mandado como imagem: sai nítido e o leitor pega de primeira.
  */
 import type { FormatoEtiqueta, ItemEtiqueta } from './zpl.ts';
-import { expandir, larguraFitaMm, medidaCodigo, medidasParte, mmParaPontos, moduloParaLargura, quebrarLinhas } from './zpl.ts';
+import {
+  cortesMm, expandir, larguraFitaMm, layoutRoupa, medidaCodigo, mmParaPontos, moduloParaLargura, quebrarLinhas,
+} from './zpl.ts';
 
 export interface OpcoesEpl {
   formato: FormatoEtiqueta;
@@ -44,35 +46,38 @@ function limpaTexto(txt: string): string {
  * A x,y,rot,fonte,mult-h,mult-v,reverso,"texto"
  */
 /**
- * Etiqueta de roupa (dividida em partes): nome e código em cada parte —
- * mesmo desenho do ZPL. A fonte 3 do EPL tem 12 × 20 pontos (14 de passo
- * com o espaço), e o EPL não centraliza texto: a conta é feita aqui.
+ * Etiqueta de roupa: nome e código no corpo, só o código em cada tira —
+ * mesmo desenho do ZPL (`layoutRoupa`). A fonte 3 do EPL tem 12 × 20 pontos
+ * (14 de passo com o espaço), e o EPL não centraliza texto: a conta é feita
+ * aqui.
  */
 function blocoRoupa(item: ItemEtiqueta, o: OpcoesEpl, dpi: number, xPt: number): string[] {
   const f = o.formato;
   const larguraPt = mmParaPontos(f.larguraMm, dpi);
-  const { partePt, folga, linhaNome, blocoNome, alturaBarras } = medidasParte(f, dpi);
+  const folgaX = mmParaPontos(1.5, dpi);
   const { simb, modulosCodigo, modulosComMargem } = medidaCodigo(item.barcode);
   const estreita = moduloParaLargura(f.larguraMm, dpi, modulosComMargem);
   const xCodigo = xPt + Math.max(0, Math.round((larguraPt - modulosCodigo * estreita) / 2));
   const passoLetra = 14;
-  const nome = quebrarLinhas(limpaTexto(item.nome), Math.floor((larguraPt - 2 * folga) / passoLetra), 2);
+  const alturaLinha = 22;
+  const nome = quebrarLinhas(limpaTexto(item.nome), Math.floor((larguraPt - 2 * folgaX) / passoLetra), 3);
   const [tipo, dados] = simb === 'code128' ? ['1', item.barcode] : ['E30', item.barcode.slice(0, 12)];
 
   const linhas: string[] = [];
-  for (let i = 0; i < (f.partes ?? 1); i++) {
-    const y0 = i * partePt + folga;
-    nome.forEach((l, k) => {
-      const x = xPt + Math.max(folga, Math.round((larguraPt - l.length * passoLetra) / 2));
-      linhas.push(`A${x},${y0 + k * (linhaNome + 2)},0,3,1,1,N,"${l}"`);
-    });
-    linhas.push(`B${xCodigo},${y0 + blocoNome + 4},0,${tipo},${estreita},${estreita * 2},${alturaBarras},B,"${dados}"`);
+  for (const s of layoutRoupa(f, dpi)) {
+    if (s.corpo) {
+      nome.forEach((l, k) => {
+        const x = xPt + Math.max(folgaX, Math.round((larguraPt - l.length * passoLetra) / 2));
+        linhas.push(`A${x},${s.yNome + k * alturaLinha},0,3,1,1,N,"${l}"`);
+      });
+    }
+    linhas.push(`B${xCodigo},${s.yCodigo},0,${tipo},${estreita},${estreita * 2},${s.alturaBarras},B,"${dados}"`);
   }
   return linhas;
 }
 
 function blocoEtiqueta(item: ItemEtiqueta, o: OpcoesEpl, dpi: number, xPt: number): string[] {
-  if (o.formato.partes) return blocoRoupa(item, o, dpi, xPt);
+  if (o.formato.picotes) return blocoRoupa(item, o, dpi, xPt);
   const larguraPt = mmParaPontos(o.formato.larguraMm, dpi);
   const alturaPt = mmParaPontos(o.formato.alturaMm, dpi);
   const margem = Math.max(2, Math.round(dpi / 25.4));
@@ -174,19 +179,22 @@ export function gerarEplTeste(o: OpcoesEpl): string {
     const x = col * passoPt;
     linhas.push(`X${x},0,2,${x + larguraPt - 1},${alturaPt - 1}`);
     linhas.push(`A${x + 6},6,0,1,1,1,N,"${f.larguraMm}x${f.alturaMm} c${col + 1}"`);
-    // etiqueta em partes: uma linha onde o app acha que fica cada picote
-    if (f.partes) {
-      const { partePt } = medidasParte(f, dpi);
-      for (let k = 1; k < f.partes; k++) linhas.push(`LO${x + 2},${k * partePt},${larguraPt - 4},2`);
+    // etiqueta de roupa: uma linha onde o app acha que fica cada picote
+    if (f.picotes) {
+      for (const mm of cortesMm(f).slice(1, -1)) linhas.push(`LO${x + 2},${mmParaPontos(mm, dpi)},${larguraPt - 4},2`);
     }
   }
-  const meio = Math.floor(f.colunas / 2) * passoPt;
-  const larguraCodigo = 95 * estreita;
-  const xCodigo = meio + Math.max(0, Math.round((larguraPt - larguraCodigo) / 2));
-  const parte = f.partes ? medidasParte(f, dpi) : null;
-  linhas.push(
-    `B${xCodigo},${parte ? parte.folga + parte.blocoNome + 4 : Math.round(alturaPt * 0.3)},0,E30,${estreita},${estreita * 2},${parte ? parte.alturaBarras : Math.round(alturaPt * 0.4)},B,"789600620774"`,
-  );
+  if (f.picotes) {
+    // o desenho de verdade, com um código de exemplo, na última coluna
+    linhas.push(...blocoRoupa({ nome: 'TESTE DE ETIQUETA DE ROUPA', barcode: '7896006207740', copias: 1 }, o, dpi, (f.colunas - 1) * passoPt));
+  } else {
+    const meio = Math.floor(f.colunas / 2) * passoPt;
+    const larguraCodigo = 95 * estreita;
+    const xCodigo = meio + Math.max(0, Math.round((larguraPt - larguraCodigo) / 2));
+    linhas.push(
+      `B${xCodigo},${Math.round(alturaPt * 0.3)},0,E30,${estreita},${estreita * 2},${Math.round(alturaPt * 0.4)},B,"789600620774"`,
+    );
+  }
   linhas.push('P1');
   return linhas.join('\n');
 }

@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useMemo, useState } from 'react';
+import { type CSSProperties, type FormEvent, useEffect, useMemo, useState } from 'react';
 import {
   diagnosticar, enviarParaImpressora, linguagemPeloNome, nomeImpressora, type Diagnostico, type Impressora,
 } from '../lib/browserprint';
@@ -8,6 +8,7 @@ import { useCatalog } from '../lib/catalog';
 import { lerEtiquetaAvulsa } from '../lib/etiquetaAvulsa';
 import { criarBusca } from '../lib/busca';
 import {
+  cortesMm,
   FILA_ETIQUETAS,
   FORMATOS,
   type FormatoEtiqueta,
@@ -60,6 +61,9 @@ interface PrefImpressora {
   medida: Medida;
   darkness: number;
   mostrarNome: boolean;
+  picotes?: number[];
+  furoMm?: number;
+  ajusteMm?: number;
 }
 
 function lerPrefsImpressoras(): Record<string, PrefImpressora> {
@@ -97,6 +101,15 @@ export function Labels() {
     return { larguraMm: f.larguraMm, alturaMm: f.alturaMm, colunas: f.colunas, gapMm: f.gapMm };
   });
   const [darkness, setDarkness] = useState(10);
+  /*
+   * Etiqueta de roupa: onde ficam os picotes e o furo, e o ajuste fino da
+   * altura da impressão. Guardados por impressora, como o resto: cada
+   * impressora e cada rolo têm a sua folga.
+   */
+  const presetInicial = FORMATOS.find((x) => x.id === formatoId);
+  const [picotes, setPicotes] = useState<number[]>(presetInicial?.picotes ?? []);
+  const [furoMm, setFuroMm] = useState(presetInicial?.furoMm ?? 8);
+  const [ajusteMm, setAjusteMm] = useState(0);
   /*
    * Linguagem e ribbon ficam guardados no aparelho: são característica da
    * impressora da loja, não escolha de cada impressão. Reconfigurar a cada
@@ -153,6 +166,10 @@ export function Labels() {
       setMedida(p.medida);
       setDarkness(p.darkness);
       setMostrarNome(p.mostrarNome);
+      const preset = FORMATOS.find((x) => x.id === p.formatoId);
+      setPicotes(p.picotes ?? preset?.picotes ?? []);
+      setFuroMm(p.furoMm ?? preset?.furoMm ?? 8);
+      setAjusteMm(p.ajusteMm ?? 0);
       return;
     }
     const z = lista.find((x) => x.uid === uid);
@@ -164,19 +181,21 @@ export function Labels() {
   useEffect(() => {
     if (!zebraUid) return;
     const todas = lerPrefsImpressoras();
-    todas[zebraUid] = { linguagem, ribbon, formatoId, medida, darkness, mostrarNome };
+    todas[zebraUid] = { linguagem, ribbon, formatoId, medida, darkness, mostrarNome, picotes, furoMm, ajusteMm };
     try {
       localStorage.setItem(PREF_POR_IMPRESSORA, JSON.stringify(todas));
       localStorage.setItem(PREF_ULTIMA_IMPRESSORA, zebraUid);
     } catch {
       /* sem armazenamento: só não lembra na próxima vez */
     }
-  }, [zebraUid, linguagem, ribbon, formatoId, medida, darkness, mostrarNome]);
+  }, [zebraUid, linguagem, ribbon, formatoId, medida, darkness, mostrarNome, picotes, furoMm, ajusteMm]);
 
-  const formato: FormatoEtiqueta =
+  const base: FormatoEtiqueta =
     formatoId === CUSTOM
       ? { id: CUSTOM, label: `${medida.larguraMm} × ${medida.alturaMm} mm — ${medida.colunas} coluna(s)`, ...medida }
       : FORMATOS.find((f) => f.id === formatoId)!;
+  // etiqueta de roupa leva os picotes e o furo medidos na tela
+  const formato: FormatoEtiqueta = base.picotes ? { ...base, picotes, furoMm } : base;
 
   useEffect(() => { localStorage.setItem(PREF_FORMATO, formatoId); }, [formatoId]);
   useEffect(() => { localStorage.setItem(PREF_MEDIDA, JSON.stringify(medida)); }, [medida]);
@@ -186,6 +205,8 @@ export function Labels() {
     setFormatoId(id);
     const f = FORMATOS.find((x) => x.id === id);
     if (f) setMedida({ larguraMm: f.larguraMm, alturaMm: f.alturaMm, colunas: f.colunas, gapMm: f.gapMm });
+    setPicotes(f?.picotes ?? []);
+    setFuroMm(f?.furoMm ?? 8);
   }
 
   // EAN-13 válido sai como EAN-13; outro código numérico sai em Code 128
@@ -220,8 +241,8 @@ export function Labels() {
     () =>
       linguagem === 'epl'
         ? gerarEpl(itens, { formato, densidade: darkness, mostrarNome })
-        : gerarZpl(itens, { formato, darkness, mostrarNome, ribbon }),
-    [itens, formato, darkness, mostrarNome, linguagem, ribbon],
+        : gerarZpl(itens, { formato, darkness, mostrarNome, ribbon, ajusteVerticalMm: ajusteMm }),
+    [itens, formato, darkness, mostrarNome, linguagem, ribbon, ajusteMm],
   );
   /**
    * Uma fileira por elemento — é o que vai pra impressão direta. Mandar a
@@ -233,8 +254,8 @@ export function Labels() {
     () =>
       linguagem === 'epl'
         ? gerarEplFileiras(itens, { formato, densidade: darkness, mostrarNome })
-        : gerarZplFileiras(itens, { formato, darkness, mostrarNome, ribbon }),
-    [itens, formato, darkness, mostrarNome, linguagem, ribbon],
+        : gerarZplFileiras(itens, { formato, darkness, mostrarNome, ribbon, ajusteVerticalMm: ajusteMm }),
+    [itens, formato, darkness, mostrarNome, linguagem, ribbon, ajusteMm],
   );
 
   // produto que não está no catálogo: nome e código digitados na hora
@@ -380,7 +401,7 @@ export function Labels() {
     const teste =
       linguagem === 'epl'
         ? gerarEplTeste({ formato, densidade: darkness })
-        : gerarZplTeste({ formato, darkness, ribbon });
+        : gerarZplTeste({ formato, darkness, ribbon, ajusteVerticalMm: ajusteMm });
     if (zebras.length > 0) {
       await imprimirDireto(teste);
       return;
@@ -559,8 +580,21 @@ export function Labels() {
                 onChange={(e) => setDarkness(Number(e.target.value))}
               />
             </label>
-            {formato.partes ? (
-              <span className="tiny muted etq-check">Etiqueta de roupa: sai sempre com o nome, em cada parte.</span>
+            {linguagem === 'zpl' && (
+              <label title="Sobe (negativo) ou desce (positivo) tudo o que é impresso">
+                Ajuste vertical (mm)
+                <input
+                  type="number"
+                  min={-12}
+                  max={12}
+                  step={0.5}
+                  value={ajusteMm}
+                  onChange={(e) => setAjusteMm(Number(e.target.value) || 0)}
+                />
+              </label>
+            )}
+            {formato.picotes ? (
+              <span className="tiny muted etq-check">Etiqueta de roupa: nome e código no corpo, só o código em cada tira.</span>
             ) : (
               <label className="etq-check">
                 <input
@@ -578,6 +612,46 @@ export function Labels() {
               📐 Imprimir teste
             </button>
           </div>
+
+          {formato.picotes && (
+            <div className="etq-roupa-medidas">
+              <strong className="small">Medidas da etiqueta de roupa</strong>
+              <span className="tiny muted">
+                Meça com régua, a partir da borda de cima da etiqueta. Depois toque em{' '}
+                <strong>Imprimir teste</strong>: as linhas e o círculo do teste mostram onde o app
+                acha que estão os picotes e o furo — se não baterem com o rolo, ajuste aqui.
+              </span>
+              <div className="etq-roupa-campos">
+                {picotes.map((mm, k) => (
+                  <label key={k}>
+                    Picote {k + 1} (mm)
+                    <input
+                      type="number"
+                      min={1}
+                      max={formato.alturaMm - 1}
+                      step={0.5}
+                      value={mm}
+                      onChange={(e) => {
+                        const v = Number(e.target.value) || 0;
+                        setPicotes((ps) => ps.map((x, i) => (i === k ? v : x)));
+                      }}
+                    />
+                  </label>
+                ))}
+                <label>
+                  Furo (mm do topo)
+                  <input
+                    type="number"
+                    min={0}
+                    max={20}
+                    step={0.5}
+                    value={furoMm}
+                    onChange={(e) => setFuroMm(Number(e.target.value) || 0)}
+                  />
+                </label>
+              </div>
+            </div>
+          )}
 
           <p className="tiny muted etq-medidas">
             Fita de <strong>{larguraFitaMm(formato)} mm</strong> ({formato.colunas} ×{' '}
@@ -757,17 +831,30 @@ export function Labels() {
                     className="etq-papel"
                     style={{ width: `${formato.larguraMm}mm`, height: `${formato.alturaMm}mm` }}
                   >
-                    {formato.partes ? (
-                      // etiqueta de roupa: nome e código em cada parte
-                      Array.from({ length: formato.partes }, (_, k) => (
-                        <div key={k} className="etq-parte" style={{ height: `${formato.alturaMm / formato.partes!}mm` }}>
-                          <span className="etq-papel-nome">{i.nome}</span>
+                    {formato.picotes ? (
+                      // etiqueta de roupa: nome e código no corpo, só o código nas tiras
+                      cortesMm(formato).slice(0, -1).map((topo, k, todos) => {
+                        const altura = cortesMm(formato)[k + 1]! - topo;
+                        const corpo = k === 0;
+                        return (
                           <div
-                            className="etq-papel-cod"
-                            dangerouslySetInnerHTML={{ __html: codigoSvg(i.barcode, { modulo: 2, altura: 40 }) }}
-                          />
-                        </div>
-                      ))
+                            key={k}
+                            className={`etq-parte ${corpo ? 'etq-parte-corpo' : ''}`}
+                            style={{
+                              height: `${altura}mm`,
+                              paddingTop: corpo ? `${furoMm}mm` : undefined,
+                              '--maxh': `${Math.max(4, altura - (corpo ? furoMm + 14 : 5.4))}mm`,
+                            } as CSSProperties}
+                            data-secao={`${k + 1}/${todos.length}`}
+                          >
+                            {corpo && <span className="etq-papel-nome">{i.nome}</span>}
+                            <div
+                              className="etq-papel-cod"
+                              dangerouslySetInnerHTML={{ __html: codigoSvg(i.barcode, { modulo: 2, altura: 40 }) }}
+                            />
+                          </div>
+                        );
+                      })
                     ) : (
                       <>
                         {mostrarNome && <span className="etq-papel-nome">{i.nome}</span>}

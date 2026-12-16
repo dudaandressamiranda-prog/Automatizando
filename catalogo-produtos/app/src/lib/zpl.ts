@@ -41,12 +41,14 @@ export interface FormatoEtiqueta {
    */
   alturaCodigoMm?: number;
   /**
-   * Etiqueta dividida em partes por picote (etiqueta de roupa). Cada parte
-   * recebe nome e código, para que qualquer pedaço destacado ainda
-   * identifique o produto — e nada é impresso em cima de um picote. As
-   * partes são consideradas do mesmo tamanho.
+   * Etiqueta de roupa (tag de pendurar): distância, em mm contados do topo,
+   * de cada picote. Entre o topo e o 1º picote fica o CORPO (com o furo),
+   * que leva nome e código; cada trecho seguinte é uma TIRA destacável, que
+   * leva só o código. Nada é impresso em cima de um picote.
    */
-  partes?: number;
+  picotes?: number[];
+  /** Altura, no topo do corpo, reservada para o furo de pendurar (mm). */
+  furoMm?: number;
 }
 
 export const FORMATOS: FormatoEtiqueta[] = [
@@ -61,12 +63,14 @@ export const FORMATOS: FormatoEtiqueta[] = [
   },
   {
     id: '43x75x2-roupa',
-    label: '43 × 75 mm — 2 colunas, roupa (3 partes)',
+    label: '43 × 75 mm — 2 colunas, roupa (corpo + 3 tiras)',
     larguraMm: 43,
     alturaMm: 75,
     colunas: 2,
     gapMm: 3,
-    partes: 3,
+    // medidas tiradas do rolo com régua; ajustáveis na tela de Etiquetas
+    picotes: [36, 48.5, 61],
+    furoMm: 8,
   },
   { id: '33x22x3', label: '33 × 22 mm — 3 colunas', larguraMm: 33, alturaMm: 22, colunas: 3, gapMm: 3 },
   { id: '30x15x3', label: '30 × 15 mm — 3 colunas', larguraMm: 30, alturaMm: 15, colunas: 3, gapMm: 2 },
@@ -118,6 +122,12 @@ export interface OpcoesZpl {
    * ninguém ter configurado a impressora antes.
    */
   ribbon?: boolean;
+  /**
+   * Sobe (negativo) ou desce (positivo) tudo o que é impresso, em mm. Serve
+   * para quando a impressora começa a imprimir um pouco antes ou depois do
+   * topo da etiqueta — cada impressora e cada rolo têm a sua folga.
+   */
+  ajusteVerticalMm?: number;
 }
 
 /**
@@ -129,11 +139,14 @@ export interface OpcoesZpl {
  * máquina, que é exatamente o tipo de surpresa difícil de diagnosticar.
  */
 function cabecalho(o: OpcoesZpl, fitaPt: number, alturaPt: number): string[] {
+  // ^LT aceita de -120 a 120 pontos (uns ±15 mm)
+  const lt = Math.max(-120, Math.min(120, mmParaPontos(o.ajusteVerticalMm ?? 0, o.dpi ?? DPI_PADRAO)));
   return [
     '^XA',
     `^PW${fitaPt}`,
     `^LL${alturaPt}`,
     '^LH0,0',
+    ...(lt ? [`^LT${lt}`] : []),
     `^MD${o.darkness ?? 15}`,
     `^MT${o.ribbon ?? true ? 'T' : 'D'}`,
     '^MNY', // sensor de vão entre etiquetas
@@ -208,39 +221,82 @@ export function quebrarLinhas(texto: string, maxChars: number, maxLinhas: number
   return visiveis;
 }
 
-/** Medidas de cada parte de uma etiqueta de roupa (ver `FormatoEtiqueta.partes`). */
-export function medidasParte(f: FormatoEtiqueta, dpi = DPI_PADRAO) {
-  const partePt = Math.floor(mmParaPontos(f.alturaMm, dpi) / (f.partes ?? 1));
-  const folga = mmParaPontos(1.5, dpi); // longe do picote, em cima e embaixo
-  const linhaNome = mmParaPontos(3, dpi); // altura de cada linha do nome
-  const blocoNome = linhaNome * 2 + 4;
-  const legenda = mmParaPontos(3, dpi); // números embaixo das barras
-  const alturaBarras = Math.max(30, partePt - 2 * folga - blocoNome - 4 - legenda);
-  return { partePt, folga, linhaNome, blocoNome, alturaBarras };
+/** Cortes da etiqueta de roupa, em mm do topo: 0, os picotes (em ordem) e a altura. */
+export function cortesMm(f: FormatoEtiqueta): number[] {
+  const picotes = (f.picotes ?? [])
+    .filter((mm) => Number.isFinite(mm) && mm > 0 && mm < f.alturaMm)
+    .sort((a, b) => a - b);
+  return [0, ...picotes, f.alturaMm];
 }
 
-/** Etiqueta de roupa: nome (2 linhas) e código repetidos em cada parte. */
+/** Altura de cada linha do nome e da legenda numérica, em mm. */
+export const LINHA_NOME_MM = 3;
+export const LEGENDA_MM = 3;
+export const FURO_PADRAO_MM = 8;
+
+export interface SecaoRoupa {
+  /** O corpo (primeira seção, com o furo) leva nome; as tiras só o código. */
+  corpo: boolean;
+  /** Começo e fim da seção, em pontos, contados do topo da etiqueta. */
+  y0: number;
+  y1: number;
+  yNome: number;
+  linhasNome: number;
+  yCodigo: number;
+  alturaBarras: number;
+}
+
+/**
+ * Onde fica cada coisa na etiqueta de roupa: no corpo, o nome começa abaixo
+ * do furo e o código ocupa o que sobra; nas tiras, o código ocupa a tira
+ * toda, com uma folga junto de cada picote. As barras e a legenda numérica
+ * terminam antes do picote de baixo — é isso que o teste confere.
+ */
+export function layoutRoupa(f: FormatoEtiqueta, dpi = DPI_PADRAO): SecaoRoupa[] {
+  const cortes = cortesMm(f).map((mm) => mmParaPontos(mm, dpi));
+  const folga = mmParaPontos(1.2, dpi);
+  const legenda = mmParaPontos(LEGENDA_MM, dpi);
+  const linha = mmParaPontos(LINHA_NOME_MM, dpi);
+  const secoes: SecaoRoupa[] = [];
+  for (let i = 0; i < cortes.length - 1; i++) {
+    const y0 = cortes[i]!;
+    const y1 = cortes[i + 1]!;
+    const corpo = i === 0;
+    const linhasNome = corpo ? 3 : 0;
+    const yNome = corpo ? y0 + mmParaPontos(f.furoMm ?? FURO_PADRAO_MM, dpi) : 0;
+    const yCodigo = corpo ? yNome + linhasNome * (linha + 2) + mmParaPontos(1, dpi) : y0 + folga;
+    const alturaBarras = Math.max(16, y1 - folga - legenda - yCodigo);
+    secoes.push({ corpo, y0, y1, yNome, linhasNome, yCodigo, alturaBarras });
+  }
+  return secoes;
+}
+
+/** Etiqueta de roupa: nome (até 3 linhas) e código no corpo; só o código em cada tira. */
 function blocoRoupa(item: ItemEtiqueta, o: OpcoesZpl, dpi: number, xPt: number): string[] {
   const f = o.formato;
   const larguraPt = mmParaPontos(f.larguraMm, dpi);
-  const { partePt, folga, linhaNome, blocoNome, alturaBarras } = medidasParte(f, dpi);
+  const folgaX = mmParaPontos(1.5, dpi);
+  const linha = mmParaPontos(LINHA_NOME_MM, dpi);
   const { simb, modulosCodigo, modulosComMargem } = medidaCodigo(item.barcode);
   const modulo = moduloParaLargura(f.larguraMm, dpi, modulosComMargem);
   const xCodigo = xPt + Math.max(0, Math.round((larguraPt - modulosCodigo * modulo) / 2));
   // fonte 0 um pouco estreitada; a conta usa a letra maiúscula mais larga
   // (nome do Tiny costuma vir todo em maiúsculas) para nunca passar da linha
-  const larguraLetra = Math.round(linhaNome * 0.85);
-  const nome = quebrarLinhas(limpaTexto(item.nome), Math.floor((larguraPt - 2 * folga) / (larguraLetra * 0.8)), 2);
+  const larguraLetra = Math.round(linha * 0.85);
+  const nome = quebrarLinhas(limpaTexto(item.nome), Math.floor((larguraPt - 2 * folgaX) / (larguraLetra * 0.8)), 3);
 
   const linhas: string[] = [];
-  for (let i = 0; i < (f.partes ?? 1); i++) {
-    const y0 = i * partePt + folga;
+  for (const s of layoutRoupa(f, dpi)) {
+    if (s.corpo && nome.length) {
+      linhas.push(
+        `^FO${xPt + folgaX},${s.yNome}^A0N,${linha},${larguraLetra}^FB${larguraPt - 2 * folgaX},${s.linhasNome},2,C^FD${nome.join('\\&')}^FS`,
+      );
+    }
     linhas.push(
-      `^FO${xPt + folga},${y0}^A0N,${linhaNome},${larguraLetra}^FB${larguraPt - 2 * folga},2,4,C^FD${nome.join('\\&')}^FS`,
-      `^FO${xCodigo},${y0 + blocoNome + 4}^BY${modulo}`,
+      `^FO${xCodigo},${s.yCodigo}^BY${modulo}`,
       ...(simb === 'code128'
-        ? [`^BCN,${alturaBarras},Y,N,N`, `^FD${code128Zpl(item.barcode)}^FS`]
-        : [`^BEN,${alturaBarras},Y,N`, `^FD${item.barcode.slice(0, 12)}^FS`]),
+        ? [`^BCN,${s.alturaBarras},Y,N,N`, `^FD${code128Zpl(item.barcode)}^FS`]
+        : [`^BEN,${s.alturaBarras},Y,N`, `^FD${item.barcode.slice(0, 12)}^FS`]),
     );
   }
   return linhas;
@@ -248,7 +304,7 @@ function blocoRoupa(item: ItemEtiqueta, o: OpcoesZpl, dpi: number, xPt: number):
 
 /** Uma etiqueta desenhada numa posição horizontal da fileira. */
 function blocoEtiqueta(item: ItemEtiqueta, o: OpcoesZpl, dpi: number, xPt: number): string[] {
-  if (o.formato.partes) return blocoRoupa(item, o, dpi, xPt);
+  if (o.formato.picotes) return blocoRoupa(item, o, dpi, xPt);
   const larguraPt = mmParaPontos(o.formato.larguraMm, dpi);
   const alturaPt = mmParaPontos(o.formato.alturaMm, dpi);
   const margem = Math.max(2, Math.round(dpi / 25.4)); // ~1 mm
@@ -351,6 +407,7 @@ export function gerarZplTeste(o: OpcoesZpl): string {
   const larguraPt = mmParaPontos(f.larguraMm, dpi);
   const fitaPt = mmParaPontos(larguraFitaMm(f), dpi);
   const alturaPt = mmParaPontos(f.alturaMm, dpi);
+  const roupa = Boolean(f.picotes);
 
   const linhas = cabecalho(o, fitaPt, alturaPt);
   for (let col = 0; col < f.colunas; col++) {
@@ -360,23 +417,32 @@ export function gerarZplTeste(o: OpcoesZpl): string {
     // simplesmente não imprimiu.
     linhas.push(`^FO${x + 2},2^GB${larguraPt - 4},${alturaPt - 4},2^FS`);
     linhas.push(`^FO${x + 6},6^A0N,18,18^FD${f.larguraMm}x${f.alturaMm} c${col + 1}^FS`);
-    // etiqueta em partes: uma linha onde o app acha que fica cada picote
-    if (f.partes) {
-      const { partePt } = medidasParte(f, dpi);
-      for (let k = 1; k < f.partes; k++) linhas.push(`^FO${x + 2},${k * partePt}^GB${larguraPt - 4},2,2^FS`);
+    if (roupa) {
+      // uma linha onde o app acha que fica cada picote, e um círculo onde
+      // acha que fica o furo — é só sobrepor ao rolo para ver se bate
+      for (const mm of cortesMm(f).slice(1, -1)) {
+        linhas.push(`^FO${x + 2},${mmParaPontos(mm, dpi)}^GB${larguraPt - 4},2,2^FS`);
+      }
+      const d = mmParaPontos(3, dpi);
+      const cx = x + Math.round(larguraPt / 2) - Math.round(d / 2);
+      linhas.push(`^FO${cx},${mmParaPontos(4.5, dpi) - Math.round(d / 2)}^GC${d},2,B^FS`);
     }
   }
-  // um EAN-13 real no meio, para conferir a leitura
-  const modulo = moduloParaLargura(f.larguraMm, dpi);
   const meio = Math.floor(f.colunas / 2) * passoPt;
-  const xCodigo = meio + Math.max(0, Math.round((larguraPt - 95 * modulo) / 2));
-  const parte = f.partes ? medidasParte(f, dpi) : null;
-  linhas.push(
-    `^FO${xCodigo},${parte ? parte.folga + parte.blocoNome + 4 : Math.round(alturaPt * 0.35)}^BY${modulo}`,
-    `^BEN,${parte ? parte.alturaBarras : Math.round(alturaPt * 0.4)},Y,N`,
-    '^FD789600620774^FS',
-    '^XZ',
-  );
+  if (roupa) {
+    // o desenho de verdade, com um código de exemplo, na última coluna
+    linhas.push(...blocoRoupa({ nome: 'TESTE DE ETIQUETA DE ROUPA', barcode: '7896006207740', copias: 1 }, o, dpi, (f.colunas - 1) * passoPt));
+  } else {
+    // um EAN-13 real no meio, para conferir a leitura
+    const modulo = moduloParaLargura(f.larguraMm, dpi);
+    const xCodigo = meio + Math.max(0, Math.round((larguraPt - 95 * modulo) / 2));
+    linhas.push(
+      `^FO${xCodigo},${Math.round(alturaPt * 0.35)}^BY${modulo}`,
+      `^BEN,${Math.round(alturaPt * 0.4)},Y,N`,
+      '^FD789600620774^FS',
+    );
+  }
+  linhas.push('^XZ');
   return linhas.join('\n');
 }
 
