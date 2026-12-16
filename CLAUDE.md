@@ -80,7 +80,10 @@ não descontam de lugar nenhum e não entram em conta.
 
 ## Impressoras de etiqueta
 
-- TLP 2844 fala **EPL**; ZD230 e ZD220 falam **ZPL**. A ZD220 usa ribbon e
+- No computador das etiquetas o Browser Print enxerga três Zebras pelo driver:
+  **ZD220** e **ZD230** (ZPL) e **GC420T** (driver EPL). A TLP 2844 também
+  fala EPL. Usar sempre a entrada "ZDesigner …" (driver), não a USB crua
+  com o número de série. A ZD220 usa ribbon e
   imprime o rolo 33 × 21 (3 colunas) e a etiqueta de roupa 43 × 75 (2
   colunas, dividida em 3 partes por picote — nome e código em cada parte).
 - Há mais de uma Zebra no mesmo computador: a tela de Etiquetas guarda
