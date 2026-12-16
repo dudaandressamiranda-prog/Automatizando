@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
-import { diagnosticar, enviarParaImpressora, nomeImpressora, type Diagnostico, type Impressora } from '../lib/browserprint';
+import {
+  diagnosticar, enviarParaImpressora, linguagemPeloNome, nomeImpressora, type Diagnostico, type Impressora,
+} from '../lib/browserprint';
 import { codigoSvg, simbologia } from '../lib/codigoBarras';
 import { eplCalibrar, gerarEpl, gerarEplFileiras, gerarEplTeste } from '../lib/epl';
 import { useCatalog } from '../lib/catalog';
@@ -38,6 +40,33 @@ const PREF_LINGUAGEM = 'catalogo.etiquetas.linguagem';
 const PREF_RIBBON = 'catalogo.etiquetas.ribbon';
 const PREF_FORMATO = 'catalogo.etiquetas.formato';
 const PREF_MEDIDA = 'catalogo.etiquetas.medida';
+
+/**
+ * Configuração de cada impressora (linguagem, ribbon, tamanho...), pela
+ * identificação que o Browser Print dá a ela. Com duas Zebras no mesmo
+ * computador — uma EPL e outra ZPL, por exemplo — trocar de impressora na
+ * lista troca tudo junto; senão a linguagem errada vai para a impressora
+ * errada, e ela não avisa: o trabalho só morre em "Erro".
+ */
+const PREF_POR_IMPRESSORA = 'catalogo.etiquetas.porImpressora';
+const PREF_ULTIMA_IMPRESSORA = 'catalogo.etiquetas.ultimaImpressora';
+
+interface PrefImpressora {
+  linguagem: 'epl' | 'zpl';
+  ribbon: boolean;
+  formatoId: string;
+  medida: Medida;
+  darkness: number;
+  mostrarNome: boolean;
+}
+
+function lerPrefsImpressoras(): Record<string, PrefImpressora> {
+  try {
+    return JSON.parse(localStorage.getItem(PREF_POR_IMPRESSORA) ?? '{}') as Record<string, PrefImpressora>;
+  } catch {
+    return {};
+  }
+}
 
 /** Opção que libera digitar as medidas do rolo. */
 const CUSTOM = '__medido__';
@@ -100,11 +129,46 @@ export function Labels() {
         setDiag(d);
         const ps = d.estado === 'ok' ? d.impressoras : [];
         setZebras(ps);
-        if (ps[0]) setZebraUid(ps[0].uid);
+        // volta para a última impressora usada, se ela ainda está ligada
+        let ultima: string | null = null;
+        try { ultima = localStorage.getItem(PREF_ULTIMA_IMPRESSORA); } catch { /* segue com a primeira */ }
+        const alvo = ps.find((p) => p.uid === ultima) ?? ps[0];
+        if (alvo) escolherImpressora(alvo.uid, ps);
       })
       .finally(() => setProcurando(false));
   }
   useEffect(procurarImpressoras, []);
+
+  /** Troca de impressora levando junto a configuração guardada para ela. */
+  function escolherImpressora(uid: string, lista: Impressora[] = zebras) {
+    setZebraUid(uid);
+    const p = lerPrefsImpressoras()[uid];
+    if (p) {
+      setLinguagem(p.linguagem);
+      setRibbon(p.ribbon);
+      setFormatoId(p.formatoId);
+      setMedida(p.medida);
+      setDarkness(p.darkness);
+      setMostrarNome(p.mostrarNome);
+      return;
+    }
+    const z = lista.find((x) => x.uid === uid);
+    const ling = z ? linguagemPeloNome(`${z.name ?? ''} ${z.deviceType ?? ''}`) : null;
+    if (ling) setLinguagem(ling);
+  }
+
+  // o que for mudado na tela fica guardado para a impressora escolhida
+  useEffect(() => {
+    if (!zebraUid) return;
+    const todas = lerPrefsImpressoras();
+    todas[zebraUid] = { linguagem, ribbon, formatoId, medida, darkness, mostrarNome };
+    try {
+      localStorage.setItem(PREF_POR_IMPRESSORA, JSON.stringify(todas));
+      localStorage.setItem(PREF_ULTIMA_IMPRESSORA, zebraUid);
+    } catch {
+      /* sem armazenamento: só não lembra na próxima vez */
+    }
+  }, [zebraUid, linguagem, ribbon, formatoId, medida, darkness, mostrarNome]);
 
   const formato: FormatoEtiqueta =
     formatoId === CUSTOM
@@ -344,6 +408,21 @@ export function Labels() {
       {itens.length > 0 && (
         <>
           <div className="etq-config">
+            {zebras.length > 0 && (
+              <label className="etq-impressora">
+                Impressora
+                {zebras.length > 1 ? (
+                  <select value={zebraUid} onChange={(e) => escolherImpressora(e.target.value)}>
+                    {zebras.map((z) => <option key={z.uid} value={z.uid}>{nomeImpressora(z)}</option>)}
+                  </select>
+                ) : (
+                  <strong>{nomeImpressora(zebras[0]!)}</strong>
+                )}
+                <span className="tiny muted">
+                  Linguagem, mídia, tamanho e escurecimento ficam guardados para cada impressora.
+                </span>
+              </label>
+            )}
             <label>
               Tamanho
               <select value={formatoId} onChange={(e) => escolherFormato(e.target.value)}>
@@ -401,14 +480,18 @@ export function Labels() {
                 onChange={(e) => setDarkness(Number(e.target.value))}
               />
             </label>
-            <label className="etq-check">
-              <input
-                type="checkbox"
-                checked={mostrarNome}
-                onChange={(e) => setMostrarNome(e.target.checked)}
-              />
-              Imprimir o nome
-            </label>
+            {formato.partes ? (
+              <span className="tiny muted etq-check">Etiqueta de roupa: sai sempre com o nome, em cada parte.</span>
+            ) : (
+              <label className="etq-check">
+                <input
+                  type="checkbox"
+                  checked={mostrarNome}
+                  onChange={(e) => setMostrarNome(e.target.checked)}
+                />
+                Imprimir o nome
+              </label>
+            )}
             <button className="secondary" onClick={calibrar} disabled={enviando}>
               📏 Calibrar
             </button>
@@ -473,13 +556,10 @@ export function Labels() {
             </span>
             {zebras.length > 0 ? (
               <>
-                {zebras.length > 1 && (
-                  <select value={zebraUid} onChange={(e) => setZebraUid(e.target.value)}>
-                    {zebras.map((z) => <option key={z.uid} value={z.uid}>{nomeImpressora(z)}</option>)}
-                  </select>
-                )}
                 <button className="primary" onClick={imprimirTudo} disabled={enviando}>
-                  {enviando ? 'Enviando…' : '🖨️ Imprimir na Zebra'}
+                  {enviando
+                    ? 'Enviando…'
+                    : `🖨️ Imprimir na ${zebras.length > 1 ? nomeImpressora(zebras.find((z) => z.uid === zebraUid) ?? zebras[0]!) : 'Zebra'}`}
                 </button>
                 <button className="secondary" onClick={() => window.print()}>Imprimir pelo navegador</button>
               </>
@@ -598,13 +678,28 @@ export function Labels() {
                     className="etq-papel"
                     style={{ width: `${formato.larguraMm}mm`, height: `${formato.alturaMm}mm` }}
                   >
-                    {mostrarNome && <span className="etq-papel-nome">{i.nome}</span>}
-                    <div
-                      className="etq-papel-cod"
-                      dangerouslySetInnerHTML={{
-                        __html: codigoSvg(i.barcode, { modulo: 2, altura: mostrarNome ? 46 : 60 }),
-                      }}
-                    />
+                    {formato.partes ? (
+                      // etiqueta de roupa: nome e código em cada parte
+                      Array.from({ length: formato.partes }, (_, k) => (
+                        <div key={k} className="etq-parte" style={{ height: `${formato.alturaMm / formato.partes!}mm` }}>
+                          <span className="etq-papel-nome">{i.nome}</span>
+                          <div
+                            className="etq-papel-cod"
+                            dangerouslySetInnerHTML={{ __html: codigoSvg(i.barcode, { modulo: 2, altura: 40 }) }}
+                          />
+                        </div>
+                      ))
+                    ) : (
+                      <>
+                        {mostrarNome && <span className="etq-papel-nome">{i.nome}</span>}
+                        <div
+                          className="etq-papel-cod"
+                          dangerouslySetInnerHTML={{
+                            __html: codigoSvg(i.barcode, { modulo: 2, altura: mostrarNome ? 46 : 60 }),
+                          }}
+                        />
+                      </>
+                    )}
                   </div>
                 ))}
               </div>

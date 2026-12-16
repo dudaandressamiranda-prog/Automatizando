@@ -40,17 +40,33 @@ export interface FormatoEtiqueta {
    * saiu alinhado e dentro dos limites físicos da etiqueta.
    */
   alturaCodigoMm?: number;
+  /**
+   * Etiqueta dividida em partes por picote (etiqueta de roupa). Cada parte
+   * recebe nome e código, para que qualquer pedaço destacado ainda
+   * identifique o produto — e nada é impresso em cima de um picote. As
+   * partes são consideradas do mesmo tamanho.
+   */
+  partes?: number;
 }
 
 export const FORMATOS: FormatoEtiqueta[] = [
   {
     id: '33x21x3',
-    label: '33 × 21 mm — 3 colunas (ZD230)',
+    label: '33 × 21 mm — 3 colunas (ZD230 e ZD220)',
     larguraMm: 33,
     alturaMm: 21,
     colunas: 3,
     gapMm: 3,
     alturaCodigoMm: 15,
+  },
+  {
+    id: '43x75x2-roupa',
+    label: '43 × 75 mm — 2 colunas, roupa (3 partes)',
+    larguraMm: 43,
+    alturaMm: 75,
+    colunas: 2,
+    gapMm: 3,
+    partes: 3,
   },
   { id: '33x22x3', label: '33 × 22 mm — 3 colunas', larguraMm: 33, alturaMm: 22, colunas: 3, gapMm: 3 },
   { id: '30x15x3', label: '30 × 15 mm — 3 colunas', larguraMm: 30, alturaMm: 15, colunas: 3, gapMm: 2 },
@@ -165,8 +181,74 @@ export function medidaCodigo(barcode: string): { simb: Simbologia; modulosCodigo
   return { simb: 'ean13', modulosCodigo: 95, modulosComMargem: 113 };
 }
 
+/**
+ * Quebra o nome em até `maxLinhas` linhas de `maxChars` letras, sem cortar
+ * palavra no meio quando dá; o que não couber vira "...". A impressora não
+ * faz isso sozinha direito: no ZPL o texto que sobra é impresso por cima da
+ * última linha, e no EPL nem existe quebra.
+ */
+export function quebrarLinhas(texto: string, maxChars: number, maxLinhas: number): string[] {
+  const palavras = texto.split(/\s+/).filter(Boolean);
+  const linhas: string[] = [];
+  let atual = '';
+  for (const p of palavras) {
+    const tentativa = atual ? `${atual} ${p}` : p;
+    if (tentativa.length <= maxChars) {
+      atual = tentativa;
+      continue;
+    }
+    if (atual) linhas.push(atual);
+    atual = p.length > maxChars ? p.slice(0, maxChars) : p;
+  }
+  if (atual) linhas.push(atual);
+  if (linhas.length <= maxLinhas) return linhas;
+  const visiveis = linhas.slice(0, maxLinhas);
+  const ultima = visiveis[maxLinhas - 1]!;
+  visiveis[maxLinhas - 1] = (ultima.length > maxChars - 3 ? ultima.slice(0, maxChars - 3) : ultima) + '...';
+  return visiveis;
+}
+
+/** Medidas de cada parte de uma etiqueta de roupa (ver `FormatoEtiqueta.partes`). */
+export function medidasParte(f: FormatoEtiqueta, dpi = DPI_PADRAO) {
+  const partePt = Math.floor(mmParaPontos(f.alturaMm, dpi) / (f.partes ?? 1));
+  const folga = mmParaPontos(1.5, dpi); // longe do picote, em cima e embaixo
+  const linhaNome = mmParaPontos(3, dpi); // altura de cada linha do nome
+  const blocoNome = linhaNome * 2 + 4;
+  const legenda = mmParaPontos(3, dpi); // números embaixo das barras
+  const alturaBarras = Math.max(30, partePt - 2 * folga - blocoNome - 4 - legenda);
+  return { partePt, folga, linhaNome, blocoNome, alturaBarras };
+}
+
+/** Etiqueta de roupa: nome (2 linhas) e código repetidos em cada parte. */
+function blocoRoupa(item: ItemEtiqueta, o: OpcoesZpl, dpi: number, xPt: number): string[] {
+  const f = o.formato;
+  const larguraPt = mmParaPontos(f.larguraMm, dpi);
+  const { partePt, folga, linhaNome, blocoNome, alturaBarras } = medidasParte(f, dpi);
+  const { simb, modulosCodigo, modulosComMargem } = medidaCodigo(item.barcode);
+  const modulo = moduloParaLargura(f.larguraMm, dpi, modulosComMargem);
+  const xCodigo = xPt + Math.max(0, Math.round((larguraPt - modulosCodigo * modulo) / 2));
+  // fonte 0 um pouco estreitada; a conta usa a letra maiúscula mais larga
+  // (nome do Tiny costuma vir todo em maiúsculas) para nunca passar da linha
+  const larguraLetra = Math.round(linhaNome * 0.85);
+  const nome = quebrarLinhas(limpaTexto(item.nome), Math.floor((larguraPt - 2 * folga) / (larguraLetra * 0.8)), 2);
+
+  const linhas: string[] = [];
+  for (let i = 0; i < (f.partes ?? 1); i++) {
+    const y0 = i * partePt + folga;
+    linhas.push(
+      `^FO${xPt + folga},${y0}^A0N,${linhaNome},${larguraLetra}^FB${larguraPt - 2 * folga},2,4,C^FD${nome.join('\\&')}^FS`,
+      `^FO${xCodigo},${y0 + blocoNome + 4}^BY${modulo}`,
+      ...(simb === 'code128'
+        ? [`^BCN,${alturaBarras},Y,N,N`, `^FD${code128Zpl(item.barcode)}^FS`]
+        : [`^BEN,${alturaBarras},Y,N`, `^FD${item.barcode.slice(0, 12)}^FS`]),
+    );
+  }
+  return linhas;
+}
+
 /** Uma etiqueta desenhada numa posição horizontal da fileira. */
 function blocoEtiqueta(item: ItemEtiqueta, o: OpcoesZpl, dpi: number, xPt: number): string[] {
+  if (o.formato.partes) return blocoRoupa(item, o, dpi, xPt);
   const larguraPt = mmParaPontos(o.formato.larguraMm, dpi);
   const alturaPt = mmParaPontos(o.formato.alturaMm, dpi);
   const margem = Math.max(2, Math.round(dpi / 25.4)); // ~1 mm
@@ -278,14 +360,20 @@ export function gerarZplTeste(o: OpcoesZpl): string {
     // simplesmente não imprimiu.
     linhas.push(`^FO${x + 2},2^GB${larguraPt - 4},${alturaPt - 4},2^FS`);
     linhas.push(`^FO${x + 6},6^A0N,18,18^FD${f.larguraMm}x${f.alturaMm} c${col + 1}^FS`);
+    // etiqueta em partes: uma linha onde o app acha que fica cada picote
+    if (f.partes) {
+      const { partePt } = medidasParte(f, dpi);
+      for (let k = 1; k < f.partes; k++) linhas.push(`^FO${x + 2},${k * partePt}^GB${larguraPt - 4},2,2^FS`);
+    }
   }
   // um EAN-13 real no meio, para conferir a leitura
   const modulo = moduloParaLargura(f.larguraMm, dpi);
   const meio = Math.floor(f.colunas / 2) * passoPt;
   const xCodigo = meio + Math.max(0, Math.round((larguraPt - 95 * modulo) / 2));
+  const parte = f.partes ? medidasParte(f, dpi) : null;
   linhas.push(
-    `^FO${xCodigo},${Math.round(alturaPt * 0.35)}^BY${modulo}`,
-    `^BEN,${Math.round(alturaPt * 0.4)},Y,N`,
+    `^FO${xCodigo},${parte ? parte.folga + parte.blocoNome + 4 : Math.round(alturaPt * 0.35)}^BY${modulo}`,
+    `^BEN,${parte ? parte.alturaBarras : Math.round(alturaPt * 0.4)},Y,N`,
     '^FD789600620774^FS',
     '^XZ',
   );

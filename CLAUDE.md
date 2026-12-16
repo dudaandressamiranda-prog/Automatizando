@@ -78,6 +78,15 @@ não descontam de lugar nenhum e não entram em conta.
 - EAN gerado pelo catálogo é da faixa interna **2** (uso só na loja). Nunca
   inventar número 789: EAN de verdade só com prefixo da GS1.
 
+## Impressoras de etiqueta
+
+- TLP 2844 fala **EPL**; ZD230 e ZD220 falam **ZPL**. A ZD220 usa ribbon e
+  imprime o rolo 33 × 21 (3 colunas) e a etiqueta de roupa 43 × 75 (2
+  colunas, dividida em 3 partes por picote — nome e código em cada parte).
+- Há mais de uma Zebra no mesmo computador: a tela de Etiquetas guarda
+  linguagem, mídia, tamanho e escurecimento **por impressora** (pela
+  identificação do Browser Print).
+
 ## Ao mexer no código
 
 - Testes: `npm test` dentro de `catalogo-produtos/app`. Rodam direto no Node,

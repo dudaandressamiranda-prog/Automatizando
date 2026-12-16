@@ -149,3 +149,14 @@ export async function enviarParaImpressora(
   }
   return { ok: false, erro: falhas.join(' · ') };
 }
+
+/** Linguagem pelo nome do driver, para a primeira vez que a impressora aparece. */
+export function linguagemPeloNome(nome: string): 'epl' | 'zpl' | null {
+  if (/\bEPL\b/i.test(nome)) return 'epl';
+  if (/\bZPL\b/i.test(nome)) return 'zpl';
+  // a TLP 2844-Z é a versão ZPL; a TLP/LP 2844 comum fala EPL
+  if (/\bT?LP\s?28\d\d-?Z\b/i.test(nome)) return 'zpl';
+  if (/\bT?LP\s?28\d\d/i.test(nome)) return 'epl';
+  if (/\b(ZD\d{3}|GC420|GK420|ZT\d{3})/i.test(nome)) return 'zpl';
+  return null;
+}

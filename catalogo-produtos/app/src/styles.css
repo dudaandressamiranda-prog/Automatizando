@@ -1039,6 +1039,13 @@ button.danger { background: none; border-color: #fecaca; color: var(--danger); m
   /* o código ocupa a largura útil da etiqueta, respeitando a zona de silêncio */
   .etq-papel-cod { width: 100%; display: flex; justify-content: center; }
   .etq-papel-cod svg { width: 100%; height: auto; max-height: 14mm; }
+  /* etiqueta de roupa: cada parte (entre picotes) é uma etiqueta completa */
+  .etq-papel:has(.etq-parte) { padding: 0; gap: 0; justify-content: flex-start; }
+  .etq-parte {
+    box-sizing: border-box; width: 100%; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 0.5mm; padding: 1.5mm 1mm; overflow: hidden;
+  }
+  .etq-parte .etq-papel-cod svg { max-height: 13mm; }
 }
 
 /* etiquetas na linha da nota */
@@ -1612,3 +1619,6 @@ button.danger { background: none; border-color: #fecaca; color: var(--danger); m
 .switch input:checked::after { transform: translateX(1.15rem); }
 .switch input:disabled { opacity: 0.6; }
 .switch-ajuda { font-weight: 400; }
+
+.etq-impressora { flex-basis: 100%; }
+.etq-impressora strong { font-weight: 600; }
