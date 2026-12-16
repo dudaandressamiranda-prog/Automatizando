@@ -29,7 +29,9 @@ export function subPath(name: string): string | null {
  * produtos), então buscar tudo e filtrar no aparelho é mais rápido do
  * que uma consulta por tecla digitada.
  */
-export function useCatalog() {
+export function useCatalog(opcoes: { incluirInativos?: boolean } = {}) {
+  // a vitrine só mostra ativos; telas de trabalho (etiquetas) precisam de todos
+  const incluirInativos = Boolean(opcoes.incluirInativos);
   const [products, setProducts] = useState<ListProduct[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [loading, setLoading] = useState(true);
@@ -54,14 +56,11 @@ export function useCatalog() {
       // páginas de 1000 até acabar — o catálogo já passa de 3 mil produtos
       const todos: ListProduct[] = [];
       for (let from = 0; ; from += PAGE) {
-        const { data, error: err } = await supabase
-          .from('products')
-          .select(LIST_COLUMNS)
-          // catálogo mostra só produtos ativos — sem EAN/desativados ficam
-          // no banco para edição, mas fora da vitrine
-          .eq('status', 'ativo')
-          .order('name')
-          .range(from, from + PAGE - 1);
+        let consulta = supabase.from('products').select(LIST_COLUMNS);
+        // catálogo mostra só produtos ativos — sem EAN/desativados ficam
+        // no banco para edição, mas fora da vitrine
+        if (!incluirInativos) consulta = consulta.eq('status', 'ativo');
+        const { data, error: err } = await consulta.order('name').range(from, from + PAGE - 1);
         if (!alive) return;
         if (err) {
           if (handleAuthError(err.message)) return;
@@ -79,7 +78,7 @@ export function useCatalog() {
     return () => {
       alive = false;
     };
-  }, [reloadKey]);
+  }, [reloadKey, incluirInativos]);
 
   const reload = () => setReloadKey((k) => k + 1);
 

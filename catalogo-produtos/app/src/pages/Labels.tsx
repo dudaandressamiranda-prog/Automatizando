@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState } from 'react';
+import { type FormEvent, useEffect, useMemo, useState } from 'react';
 import {
   diagnosticar, enviarParaImpressora, linguagemPeloNome, nomeImpressora, type Diagnostico, type Impressora,
 } from '../lib/browserprint';
 import { codigoSvg, simbologia } from '../lib/codigoBarras';
 import { eplCalibrar, gerarEpl, gerarEplFileiras, gerarEplTeste } from '../lib/epl';
 import { useCatalog } from '../lib/catalog';
+import { lerEtiquetaAvulsa } from '../lib/etiquetaAvulsa';
 import { criarBusca } from '../lib/busca';
 import {
   FILA_ETIQUETAS,
@@ -19,6 +20,7 @@ import {
   type ItemEtiqueta,
 } from '../lib/zpl';
 import { CopiarCodigo } from '../components/CopiarCodigo';
+import { STATUS_LABEL } from '../lib/types';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -74,7 +76,8 @@ const CUSTOM = '__medido__';
 type Medida = Pick<FormatoEtiqueta, 'larguraMm' | 'alturaMm' | 'colunas' | 'gapMm'>;
 
 export function Labels() {
-  const { products, loading } = useCatalog();
+  // etiqueta não depende de o produto estar ativo: desativado também imprime
+  const { products, loading } = useCatalog({ incluirInativos: true });
   const [q, setQ] = useState('');
   // fila indexada pelo código de barras, e carregando os próprios dados: a
   // entrada de nota manda produtos para cá sem depender do catálogo já
@@ -234,6 +237,33 @@ export function Labels() {
     [itens, formato, darkness, mostrarNome, linguagem, ribbon],
   );
 
+  // produto que não está no catálogo: nome e código digitados na hora
+  const [avulsoNome, setAvulsoNome] = useState('');
+  const [avulsoCodigo, setAvulsoCodigo] = useState('');
+  const [avulsoCopias, setAvulsoCopias] = useState(1);
+  const [avulsoErro, setAvulsoErro] = useState<string | null>(null);
+  const [avulsoOk, setAvulsoOk] = useState<string | null>(null);
+
+  function adicionarAvulso(e: FormEvent) {
+    e.preventDefault();
+    const r = lerEtiquetaAvulsa(avulsoNome, avulsoCodigo, avulsoCopias);
+    if (!r.ok) {
+      setAvulsoOk(null);
+      setAvulsoErro(r.erro);
+      return;
+    }
+    const { item } = r;
+    setFila((f) => ({
+      ...f,
+      [item.barcode]: { ...item, copias: (f[item.barcode]?.copias ?? 0) + item.copias },
+    }));
+    setAvulsoErro(null);
+    setAvulsoOk(`${item.nome} entrou na fila (${item.copias} etiqueta${item.copias === 1 ? '' : 's'}).`);
+    setAvulsoNome('');
+    setAvulsoCodigo('');
+    setAvulsoCopias(1);
+  }
+
   function addProduto(nome: string, barcode: string) {
     setFila((f) => ({
       ...f,
@@ -390,7 +420,12 @@ export function Labels() {
             {resultados.map((p) => (
               <li key={p.id}>
                 <button onClick={() => addProduto(p.name, p.barcode!)}>
-                  <span className="etq-res-nome">{p.name}</span>
+                  <span className="etq-res-nome">
+                    {p.name}
+                    {p.status !== 'ativo' && (
+                      <span className={`badge badge-${p.status} etq-res-status`}>{STATUS_LABEL[p.status]}</span>
+                    )}
+                  </span>
                   <CopiarCodigo codigo={p.barcode!} className="tiny muted" />
                 </button>
               </li>
@@ -399,11 +434,55 @@ export function Labels() {
         )}
         {q && resultados.length === 0 && !loading && (
           <p className="muted small">
-            Nenhum produto com código de barras válido. Produtos sem EAN podem
-            receber um código interno na tela de edição.
+            Nenhum produto do catálogo com esse nome ou código. Se ele não está
+            cadastrado, use <strong>Produto que não está no catálogo</strong>, logo abaixo.
           </p>
         )}
       </div>
+
+      <details className="etq-avulso" open={itens.length === 0 || undefined}>
+        <summary>➕ Produto que não está no catálogo</summary>
+        <form className="etq-avulso-form" onSubmit={adicionarAvulso}>
+          <label>
+            Nome do produto
+            <input
+              value={avulsoNome}
+              onChange={(e) => setAvulsoNome(e.target.value)}
+              placeholder="Como deve aparecer na etiqueta"
+              autoComplete="off"
+            />
+          </label>
+          <div className="etq-avulso-linha">
+            <label className="etq-avulso-codigo">
+              Código de barras
+              <input
+                value={avulsoCodigo}
+                onChange={(e) => setAvulsoCodigo(e.target.value)}
+                inputMode="numeric"
+                placeholder="6 a 14 números"
+                autoComplete="off"
+              />
+            </label>
+            <label>
+              Etiquetas
+              <input
+                type="number"
+                min={1}
+                max={999}
+                value={avulsoCopias}
+                onChange={(e) => setAvulsoCopias(Number(e.target.value))}
+              />
+            </label>
+          </div>
+          {avulsoErro && <p className="error">{avulsoErro}</p>}
+          {avulsoOk && <p className="nf-ok">{avulsoOk}</p>}
+          <button type="submit" className="primary">Adicionar à fila</button>
+          <span className="tiny muted">
+            O produto não é cadastrado: só vai para a fila de impressão. Depois de
+            imprimir, a fila não guarda nada.
+          </span>
+        </form>
+      </details>
 
       {itens.length > 0 && (
         <>
@@ -714,7 +793,9 @@ export function Labels() {
       )}
 
       {itens.length === 0 && !loading && (
-        <p className="muted center-msg">Busque um produto acima para começar a fila.</p>
+        <p className="muted center-msg">
+          Busque um produto acima, ou digite um que não está no catálogo, para começar a fila.
+        </p>
       )}
     </main>
   );

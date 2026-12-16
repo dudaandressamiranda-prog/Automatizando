@@ -1622,3 +1622,16 @@ button.danger { background: none; border-color: #fecaca; color: var(--danger); m
 
 .etq-impressora { flex-basis: 100%; }
 .etq-impressora strong { font-weight: 600; }
+
+/* -- etiqueta de produto fora do catálogo ------------------------------- */
+.etq-avulso { margin: -0.4rem 0 1rem; }
+.etq-avulso summary { cursor: pointer; font-weight: 600; color: var(--green); padding: 0.3rem 0; }
+.etq-avulso-form {
+  display: grid; gap: 0.6rem; margin-top: 0.5rem; padding: 0.9rem;
+  background: var(--card); border: 1px solid var(--border); border-radius: 0.7rem;
+}
+.etq-avulso-linha { display: flex; flex-wrap: wrap; gap: 0.6rem; }
+.etq-avulso-linha label { min-width: 6rem; }
+.etq-avulso-linha .etq-avulso-codigo { flex: 1 1 12rem; }
+.etq-avulso-linha input[type='number'] { width: 100%; }
+.etq-res-status { margin-left: 0.4rem; font-size: 0.68rem; vertical-align: middle; }
